@@ -40,6 +40,57 @@ const getSpeedMs = (level: SpeedLevel) => {
   }
 };
 
+const playSound = (type: 'success' | 'error' | 'win') => {
+  try {
+    const AudioContext = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioContext) return;
+    const ctx = new AudioContext();
+    const osc = ctx.createOscillator();
+    const gainNode = ctx.createGain();
+    
+    osc.connect(gainNode);
+    gainNode.connect(ctx.destination);
+    
+    if (type === 'success') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(600, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(1200, ctx.currentTime + 0.15);
+      gainNode.gain.setValueAtTime(0.5, ctx.currentTime);
+      gainNode.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.15);
+      osc.start(ctx.currentTime);
+      osc.stop(ctx.currentTime + 0.15);
+    } else if (type === 'error') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(300, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(100, ctx.currentTime + 0.2);
+      gainNode.gain.setValueAtTime(0.5, ctx.currentTime);
+      gainNode.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.2);
+      osc.start(ctx.currentTime);
+      osc.stop(ctx.currentTime + 0.2);
+    } else if (type === 'win') {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(440, ctx.currentTime);
+      osc.frequency.setValueAtTime(554, ctx.currentTime + 0.1);
+      osc.frequency.setValueAtTime(659, ctx.currentTime + 0.2);
+      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.3);
+      gainNode.gain.setValueAtTime(0.3, ctx.currentTime);
+      gainNode.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.5);
+      osc.start(ctx.currentTime);
+      osc.stop(ctx.currentTime + 0.5);
+    }
+  } catch(e) {
+    console.error(e);
+  }
+};
+
+const QUIZ_QUESTIONS = [
+  { hint: 'A _ P L E', answer: 'APPLE', emoji: '🍎', color: 'from-red-400 to-rose-500' },
+  { hint: 'B A N _ N A', answer: 'BANANA', emoji: '🍌', color: 'from-yellow-400 to-amber-500' },
+  { hint: 'O R A _ G E', answer: 'ORANGE', emoji: '🍊', color: 'from-orange-400 to-amber-500' },
+  { hint: 'M A N _ O', answer: 'MANGO', emoji: '🥭', color: 'from-amber-400 to-orange-500' },
+  { hint: 'P I N E _ P P L E', answer: 'PINEAPPLE', emoji: '🍍', color: 'from-yellow-300 to-yellow-500' },
+];
+
 const generateFood = (snake: {x: number, y: number}[]) => {
   let x = 0, y = 0, valid = false;
   while(!valid) {
@@ -59,6 +110,16 @@ export default function SnakeGame({ speedLevel, onScore }: SnakeGameProps) {
   const [isPendingStart, setIsPendingStart] = useState(true);
   const [isPaused, setIsPaused] = useState(false);
 
+  // Quiz states
+  const [showQuiz, setShowQuiz] = useState(false);
+  const [quizIndex, setQuizIndex] = useState(0);
+  const [quizInput, setQuizInput] = useState('');
+  const [quizFeedback, setQuizFeedback] = useState<'none' | 'correct' | 'wrong'>('none');
+  const [quizUsed, setQuizUsed] = useState(false);
+  const [quizWin, setQuizWin] = useState(false);
+  const [invincibleTicks, setInvincibleTicks] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
   const dirRef = useRef(INITIAL_DIR);
   const lastDirRef = useRef(INITIAL_DIR);
   const scoreRef = useRef(0);
@@ -70,19 +131,20 @@ export default function SnakeGame({ speedLevel, onScore }: SnakeGameProps) {
         e.preventDefault();
       }
 
-      if (['Escape', 'p', 'P'].includes(e.key) && !isPendingStart && !gameOver) {
+      if (['Escape', 'p', 'P'].includes(e.key) && !isPendingStart && !gameOver && !showQuiz) {
         setIsPaused(p => !p);
         return;
       }
 
+      if (showQuiz) return;
+
       if (isPendingStart || gameOver) {
-        if (['w', 'a', 's', 'd', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) {
-           startGame();
-        }
         return;
       }
 
-      if (isPaused) return;
+      if (isPaused) {
+        return;
+      }
 
       switch(e.key.toLowerCase()) {
         case 'arrowup':
@@ -121,6 +183,60 @@ export default function SnakeGame({ speedLevel, onScore }: SnakeGameProps) {
     setFood(generateFood(INITIAL_SNAKE));
     setTimeBomb(null);
     setTimeBombLeft(null);
+    setShowQuiz(false);
+    setQuizUsed(false);
+    setQuizIndex(0);
+    setQuizInput('');
+    setQuizFeedback('none');
+    setQuizWin(false);
+    setInvincibleTicks(0);
+  };
+
+  const handleStartQuiz = () => {
+    setShowQuiz(true);
+    setQuizIndex(0);
+    setQuizInput('');
+    setQuizFeedback('none');
+    setQuizWin(false);
+  };
+
+  const handleQuizSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (quizFeedback !== 'none') return;
+
+    const currentQ = QUIZ_QUESTIONS[quizIndex];
+    if (quizInput.toUpperCase().trim() === currentQ.answer) {
+        setQuizFeedback('correct');
+        playSound('success');
+        setTimeout(() => {
+            if (quizIndex === QUIZ_QUESTIONS.length - 1) {
+                setQuizWin(true);
+                playSound('win');
+                setTimeout(() => {
+                    setQuizUsed(true);
+                    setShowQuiz(false);
+                    setGameOver(false);
+                    setIsPaused(true);
+                    setQuizWin(false);
+                    setInvincibleTicks(25); // Gives player 25 ticks of invincibility to untangle themselves safely
+                }, 2500);
+            } else {
+                setQuizIndex(prev => prev + 1);
+                setQuizInput('');
+                setQuizFeedback('none');
+                setTimeout(() => {
+                  if (inputRef.current) inputRef.current.focus();
+                }, 50);
+            }
+        }, 1000);
+    } else {
+        setQuizFeedback('wrong');
+        playSound('error');
+        setTimeout(() => {
+            setShowQuiz(false);
+            startGame();
+        }, 2000);
+    }
   };
 
   const gameTick = useCallback(() => {
@@ -142,9 +258,13 @@ export default function SnakeGame({ speedLevel, onScore }: SnakeGameProps) {
     const newHead = { x: newX, y: newY };
 
     // Self collision
-    if (snake.some(seg => seg.x === newHead.x && seg.y === newHead.y)) {
+    if (invincibleTicks === 0 && snake.some(seg => seg.x === newHead.x && seg.y === newHead.y)) {
       setGameOver(true);
       return;
+    }
+
+    if (invincibleTicks > 0) {
+      setInvincibleTicks(prev => prev - 1);
     }
 
     const newSnake = [newHead, ...snake];
@@ -210,7 +330,11 @@ export default function SnakeGame({ speedLevel, onScore }: SnakeGameProps) {
       let cellContent = null;
       
       if (isHead) {
-        cellClasses += 'bg-pink-300 rounded-[4px] shadow-[0_0_20px_#fbcfe8,0_0_30px_#f9a8d4] z-20 relative scale-110';
+        if (invincibleTicks > 0) {
+          cellClasses += 'bg-white rounded-[4px] shadow-[0_0_25px_#fff,0_0_35px_#fff] z-30 relative scale-125 animate-pulse';
+        } else {
+          cellClasses += 'bg-pink-300 rounded-[4px] shadow-[0_0_20px_#fbcfe8,0_0_30px_#f9a8d4] z-20 relative scale-110';
+        }
         
         let rotation = 'rotate-0';
         if (dirRef.current.y === 1) rotation = 'rotate-180';
@@ -240,7 +364,11 @@ export default function SnakeGame({ speedLevel, onScore }: SnakeGameProps) {
           </div>
         );
       } else if (isBody) {
-        cellClasses += 'bg-pink-400/90 rounded-[4px] shadow-[0_0_15px_rgba(236,72,153,0.8),0_0_25px_rgba(244,114,182,0.6)]';
+        if (invincibleTicks > 0) {
+           cellClasses += 'bg-pink-200/90 rounded-[4px] shadow-[0_0_15px_rgba(255,255,255,0.6)] animate-pulse opacity-60';
+        } else {
+           cellClasses += 'bg-pink-400/90 rounded-[4px] shadow-[0_0_15px_rgba(236,72,153,0.8),0_0_25px_rgba(244,114,182,0.6)]';
+        }
       } else if (isFood) {
         cellClasses += 'bg-cyan-400 rounded-full shadow-[0_0_15px_rgba(34,211,238,0.8)] animate-bounce';
       } else if (isBomb) {
@@ -295,9 +423,58 @@ export default function SnakeGame({ speedLevel, onScore }: SnakeGameProps) {
         </div>
 
         {/* Status Overlay */}
-        {(isPendingStart || gameOver || isPaused) && (
-           <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-slate-950/60 backdrop-blur-sm px-8 text-center transition-all">
-              {isPendingStart ? (
+        {(isPendingStart || gameOver || isPaused || showQuiz) && (
+           <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-slate-950/60 backdrop-blur-sm px-4 md:px-8 text-center transition-all">
+              {showQuiz ? (
+                <div className={`bg-slate-900/90 p-8 rounded-[2rem] border ${quizFeedback === 'correct' ? 'border-green-500 shadow-[0_0_40px_rgba(34,197,94,0.4)]' : quizFeedback === 'wrong' ? 'border-red-500 shadow-[0_0_40px_rgba(239,68,68,0.4)] animate-[shake_0.5s_cubic-bezier(.36,.07,.19,.97)_both]' : 'border-cyan-400/50 shadow-[0_10px_40px_rgba(0,0,0,0.6),0_0_20px_rgba(34,211,238,0.2)]'} flex flex-col items-center w-full max-w-md bg-cover overflow-hidden relative transition-colors duration-300`}>
+                  
+                  {quizWin ? (
+                     <div className="flex flex-col items-center animate-[bounce_1s_infinite]">
+                        <span className="text-[6rem] mb-4 drop-shadow-2xl">🎉</span>
+                        <h2 className="text-3xl font-black text-green-400 tracking-wider drop-shadow-md">AMAZING!</h2>
+                        <p className="text-lg text-green-200 mt-2 font-bold drop-shadow-sm">Resuming game...</p>
+                     </div>
+                  ) : (
+                    <>
+                      <div className="absolute top-4 left-6 text-xs font-bold text-slate-400 uppercase tracking-widest text-left">
+                        Question {quizIndex + 1} of {QUIZ_QUESTIONS.length}
+                      </div>
+
+                      <div className="mt-6 flex flex-col items-center relative z-10 w-full transition-all">
+                         <div className={`w-36 h-36 flex items-center justify-center rounded-3xl bg-gradient-to-br ${QUIZ_QUESTIONS[quizIndex].color} shadow-xl mb-6 shadow-black/40`}>
+                            <span className="text-[5rem] translate-y-1 filter drop-shadow-md">{QUIZ_QUESTIONS[quizIndex].emoji}</span>
+                         </div>
+                         
+                         <h3 className="text-3xl font-mono font-black text-white tracking-[0.2em] mb-8 drop-shadow-[0_0_10px_rgba(255,255,255,0.4)]">
+                            {QUIZ_QUESTIONS[quizIndex].hint}
+                         </h3>
+
+                         <form onSubmit={handleQuizSubmit} className="w-full flex max-w-[280px]">
+                            <input
+                               ref={inputRef}
+                               type="text"
+                               value={quizInput}
+                               onChange={(e) => setQuizInput(e.target.value.toUpperCase())}
+                               disabled={quizFeedback !== 'none'}
+                               className={`flex-1 min-w-0 bg-slate-950/80 border-2 ${quizFeedback === 'correct' ? 'border-green-400 text-green-400' : quizFeedback === 'wrong' ? 'border-red-400 text-red-400' : 'border-pink-500/50 text-white focus:border-cyan-400'} rounded-l-xl px-4 py-4 font-mono font-black text-xl text-center outline-none uppercase placeholder-slate-600 transition-colors uppercase`}
+                               placeholder="SPELL IT"
+                               autoFocus
+                               autoComplete="off"
+                            />
+                            <button type="submit" disabled={quizFeedback !== 'none'} className={`bg-cyan-500 hover:bg-cyan-400 text-slate-900 font-bold px-4 py-4 rounded-r-xl transition-colors ${quizFeedback !== 'none' ? 'opacity-50 cursor-not-allowed' : ''}`}>
+                              OK
+                            </button>
+                         </form>
+                         
+                         <div className="h-6 mt-4 flex items-center justify-center">
+                           {quizFeedback === 'correct' && <span className="text-green-400 font-bold text-lg animate-pulse uppercase tracking-widest text-center">Correct! ✨</span>}
+                           {quizFeedback === 'wrong' && <span className="text-red-400 font-bold text-lg uppercase tracking-widest text-center">Oh no! Game Over 💔</span>}
+                         </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ) : isPendingStart ? (
                 <>
                   <div className="bg-slate-900/90 p-8 rounded-[2rem] border border-pink-500/30 shadow-[0_10px_40px_rgba(0,0,0,0.6),0_0_20px_rgba(236,72,153,0.2)] flex flex-col items-center">
                     <h2 className="text-3xl md:text-4xl font-black tracking-widest text-pink-400 mb-6 uppercase drop-shadow-[0_0_12px_rgba(236,72,153,0.6)]">Ready to play? <span className="text-3xl">🌸</span></h2>
@@ -308,7 +485,6 @@ export default function SnakeGame({ speedLevel, onScore }: SnakeGameProps) {
                     >
                       Start Game
                     </button>
-                    <p className="text-sm font-bold text-pink-500/80 mt-6 tracking-wide uppercase">or press any key</p>
                   </div>
                 </>
               ) : isPaused ? (
@@ -335,12 +511,23 @@ export default function SnakeGame({ speedLevel, onScore }: SnakeGameProps) {
                        <span className="text-5xl font-bold font-mono text-pink-400 drop-shadow-[0_0_15px_rgba(236,72,153,0.5)]">{scoreRef.current.toString().padStart(4, '0')}</span>
                     </div>
                     
-                    <button 
-                      onClick={startGame}
-                      className="bg-gradient-to-r from-pink-500 to-rose-500 text-white font-black tracking-widest uppercase w-full py-4 rounded-xl shadow-[0_0_20px_rgba(236,72,153,0.5)] hover:shadow-[0_0_30px_rgba(236,72,153,0.8)] hover:-translate-y-1 active:translate-y-0 transition-all"
-                    >
-                      Play Again
-                    </button>
+                    <div className="flex flex-col gap-3 w-full">
+                        <button 
+                          onClick={startGame}
+                          className="bg-gradient-to-r from-pink-500 to-rose-500 text-white font-black tracking-widest uppercase w-full py-4 rounded-xl shadow-[0_0_20px_rgba(236,72,153,0.5)] hover:shadow-[0_0_30px_rgba(236,72,153,0.8)] hover:-translate-y-1 active:translate-y-0 transition-all flex items-center justify-center"
+                        >
+                          Play Again
+                        </button>
+                        
+                        {!quizUsed && (
+                          <button 
+                            onClick={handleStartQuiz}
+                            className="bg-slate-800 border-[3px] border-cyan-400 text-cyan-400 font-black tracking-widest uppercase w-full py-4 rounded-xl hover:bg-cyan-400 hover:text-slate-900 shadow-[0_0_15px_rgba(34,211,238,0.2)] hover:shadow-[0_0_30px_rgba(34,211,238,0.6)] hover:-translate-y-1 active:translate-y-0 transition-all flex items-center justify-center gap-2"
+                          >
+                            ⭐ Continue by Quiz
+                          </button>
+                        )}
+                    </div>
                   </div>
                 </>
               )}
